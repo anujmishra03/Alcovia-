@@ -1,0 +1,13 @@
+﻿{
+  "name": "alcovia-assistant-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Role-checked HTTP tools for the Alcovia assistant take-home",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test --test-concurrency=1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+state/
+actions_log.jsonl
+.env
+*.log
