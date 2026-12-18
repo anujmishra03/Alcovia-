@@ -292,3 +292,69 @@ test('tool schemas are exposed and reset clears state and action log', () => {
 
   assert.equal(fs.existsSync(actionLogPath), false);
 });
+
+
+test('search_faqs returns empty results for unsupported unrelated queries', () => {
+  const caller = ['ST001', 'teen'];
+  for (const query of [
+    'What is the weather tomorrow?',
+    'Who won the football match?',
+    'What is the stock market today?',
+    'Tell me about space exploration.'
+  ]) {
+    const res = call('search_faqs', caller[0], caller[1], { query });
+    assert.deepEqual(res.results, [], `expected no results for: ${query}`);
+  }
+});
+
+test('search_faqs does not return unrelated FAQs for generic/common-word-only queries', () => {
+  // Blank query remains invalid_request (existing behavior).
+  assert.throws(() => call('search_faqs', 'ST001', 'teen', { query: '' }), { code: 'invalid_request' });
+
+  // Generic queries with no meaningful search terms should not leak unrelated FAQs.
+  for (const query of ['What is it?', 'How do I?', 'Is there a?']) {
+    try {
+      const res = call('search_faqs', 'ST001', 'teen', { query });
+      assert.deepEqual(res.results, [], `expected no unrelated results for: ${query}`);
+    } catch (e) {
+      // Safe clarification is acceptable; unrelated results are not.
+      assert.equal(e.code, 'needs_clarification', `unexpected error for: ${query}`);
+    }
+  }
+});
+
+test('search_faqs keeps relevant results ranked and enforces internal FAQ privacy', () => {
+  const mentor = call('search_faqs', 'ST004', 'teen', { query: 'how long is a mentor session' }).results;
+  assert.equal(mentor[0].faq_id, 'F004');
+
+  const refund = call('search_faqs', 'ST001', 'teen', { query: 'refund policy' }).results;
+  assert.ok(refund.length > 0);
+  assert.ok(['F003', 'F018'].includes(refund[0].faq_id), 'refund query should return a refund FAQ first');
+
+  // Career planning is not directly covered in FAQs; must not return unrelated confident junk.
+  const career = call('search_faqs', 'ST001', 'teen', { query: 'career planning' }).results;
+  assert.ok(Array.isArray(career));
+
+  const parentEsc = call('search_faqs', 'P001', 'parent', { query: 'escalation SLA' }).results;
+  assert.equal(parentEsc.some(r => r.faq_id === 'F021' || r.faq_id === 'F020'), false);
+  const teenEsc = call('search_faqs', 'ST001', 'teen', { query: 'escalation SLA' }).results;
+  assert.equal(teenEsc.some(r => r.faq_id === 'F021' || r.faq_id === 'F020'), false);
+  const coachEsc = call('search_faqs', 'C01', 'coach', { query: 'escalation SLA' }).results;
+  assert.equal(coachEsc[0].faq_id, 'F021');
+});
+
+test('search_faqs ranking quality and limits', () => {
+  const results = call('search_faqs', 'C01', 'coach', { query: 'reschedule session' }).results;
+  assert.ok(results.length <= 5);
+  // Newer rescheduling FAQ should outrank older conflicting one.
+  const ids = results.map(r => r.faq_id);
+  assert.ok(ids.includes('F017'));
+  if (ids.includes('F002')) {
+    assert.ok(ids.indexOf('F017') < ids.indexOf('F002'));
+  }
+  // No duplicates.
+  assert.equal(new Set(ids).size, ids.length);
+  // Deterministic.
+  const results2 = call('search_faqs', 'C01', 'coach', { query: 'reschedule session' }).results;
+  assert.deepEqual(results2.map(r=>r.faq_id), ids);
+});

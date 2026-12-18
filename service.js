@@ -71,6 +71,15 @@ const norm = (s) => String(s).trim().toLowerCase();
 const iso = (s) => new Date(s);
 
 const now = () => iso(store.meta.now);
+const STOP_WORDS = new Set([
+  'a','an','the','is','are','was','were','be','been','being','am',
+  'i','me','my','we','our','you','your','he','she','it','its','they','them','their',
+  'what','when','where','who','why','how','do','does','did','will','would','can','could','should','may','might','shall',
+  'to','of','in','for','on','with','at','by','from','as','into','about','like','through','after','over','between','out','up','down','off',
+  'than','too','very','just','also','and','or','but','if','then','so','that','this','these','those','there','here',
+  'have','has','had','get','got','tell','please','want','need','know'
+]);
+const queryWords = (s) => [...new Set(norm(s).match(/[\p{L}\p{N}]+/gu) || [])].filter((w) => w.length > 1 && !STOP_WORDS.has(w));
 
 
 function actor(callerId, role) {
@@ -537,64 +546,17 @@ function runTool(name, request) {
 
     case 'search_faqs': {
       const q = requireText(args.query, 'query', 500);
-
-      const words = [
-        ...new Set(norm(q).match(/[\p{L}\p{N}]+/gu) || [])
-      ].filter((w) => w.length > 1);
-
-      if (!words.length) {
-        fail(
-          'needs_clarification',
-          'Please provide a question or topic to search.'
-        );
-      }
-
-      const ranked = store.faqs
-        .filter(
-          (f) => f.audience !== 'internal' || who.role === 'coach'
-        )
-        .map((f) => {
-          const hay =
-            norm(`${f.question} ${f.answer} ${f.category}`)
-              .match(/[\p{L}\p{N}]+/gu) || [];
-
-          const score = words.reduce(
-            (sum, w) => sum + (hay.includes(w) ? 1 : 0),
-            0
-          );
-
-          const qWords =
-            norm(f.question).match(/[\p{L}\p{N}]+/gu) || [];
-
-          const exactBonus = qWords.every(
-            (w) => words.includes(w)
-          ) ? 2 : 0;
-
-          return {
-            faq: f,
-            score: score + exactBonus,
-            overlap: words.filter((w) => hay.includes(w)).length
-          };
-        })
-        .filter((r) => r.overlap > 0)
-        .sort(
-          (a, b) =>
-            b.score - a.score ||
-            b.faq.updated_at.localeCompare(a.faq.updated_at) ||
-            a.faq.faq_id.localeCompare(b.faq.faq_id)
-        )
-        .slice(0, 5);
-
-      return {
-        results: ranked.map(({ faq: f }) => ({
-          faq_id: f.faq_id,
-          question: f.question,
-          answer: f.answer,
-          updated_at: f.updated_at
-        }))
-      };
+      const words = queryWords(q);
+      if (!words.length) fail('needs_clarification', 'Please provide a question or topic to search.');
+      const ranked = store.faqs.filter((f) => f.audience !== 'internal' || who.role === 'coach').map((f) => {
+        const hay = norm(`${f.question} ${f.answer} ${f.category}`).match(/[\p{L}\p{N}]+/gu) || [];
+        const score = words.reduce((sum, w) => sum + (hay.includes(w) ? 1 : 0), 0);
+        const questionWords = [...new Set((norm(f.question).match(/[\p{L}\p{N}]+/gu) || []).filter((w) => w.length > 1 && !STOP_WORDS.has(w)))];
+        const exactBonus = questionWords.length > 0 && questionWords.every((w) => words.includes(w)) ? 2 : 0;
+        return { faq: f, score: score + exactBonus, overlap: words.filter((w) => hay.includes(w)).length };
+      }).filter((r) => r.overlap > 0).sort((a, b) => b.score - a.score || b.faq.updated_at.localeCompare(a.faq.updated_at) || a.faq.faq_id.localeCompare(b.faq.faq_id)).slice(0, 5);
+      return { results: ranked.map(({ faq: f }) => ({ faq_id: f.faq_id, question: f.question, answer: f.answer, updated_at: f.updated_at })) };
     }
-
     case 'reschedule_session': {
       if (
         typeof args.session_id !== 'string' ||
