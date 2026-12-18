@@ -1,38 +1,92 @@
 ﻿# Alcovia Assistant Tools
 
-Small, dependency-free Node.js HTTP service for the eight assistant tools. It uses the supplied synthetic JSON dataset; all date comparisons use `data/meta.json` (`2026-12-21T10:00:00+05:30`), never the system clock. No model or UI is included.
+A lightweight, dependency-free Node.js HTTP service implementing eight assistant tools for student mentoring workflows. It uses the supplied synthetic JSON dataset and exposes role-based access control, session management, progress tracking, FAQ search, coach escalation, and feedback logging.
 
-## Run and test
+All date comparisons use `data/meta.json` (`2026-12-21T10:00:00+05:30`) rather than the system clock. No external AI model or UI is included.
 
-Requires Node.js 18+.
+## Run and Test
+
+**Requirements:** Node.js 18+
 
 ```bash
-npm install   # no dependencies, but safe to run
-npm start     # starts on port 3000 (set PORT to change it)
-npm test      # runs the built-in node:test suite
+npm install
+npm start
+npm test
 ```
+
+The service starts on port `3000` by default. Set the `PORT` environment variable to use a different port.
+
+## Available Tools
+
+| Tool | Description |
+|---|---|
+| `list_students` | List students accessible to the caller. |
+| `get_roadmap` | Retrieve a student's goals and milestones. |
+| `list_sessions` | List upcoming or past sessions. |
+| `get_progress` | Retrieve progress logs with optional date filters. |
+| `search_faqs` | Search relevant FAQs with role-based visibility. |
+| `reschedule_session` | Reschedule an eligible upcoming session. |
+| `escalate_to_coach` | Create a task for the assigned coach. |
+| `log_feedback` | Record student feedback. |
 
 ## API
 
-- `GET /tools` — returns model-facing tool descriptions and JSON argument schemas.
-- `POST /tools/<name>` — runs a tool. Request body:
-  ```json
-  { "caller_id": "P001", "role": "parent", "args": { "student_id": "ST001" } }
-  ```
-  `role` must be `teen`, `parent`, or `coach`, and `caller_id` must match a record for that role.
-- Success response: `{ "ok": true, "data": ... }`
-- Error response: `{ "ok": false, "error": { "code": "forbidden|not_found|invalid_request|needs_clarification", "message": "..." } }`
-- `POST /reset` — restores runtime session state and clears `actions_log.jsonl`.
+- `GET /tools` — Returns all eight tools with model-facing descriptions and JSON argument schemas.
+- `POST /tools/<tool_name>` — Executes a tool.
+- `POST /reset` — Restores the original dataset and clears the action log.
 
-## Data notes and decisions
+Example request:
 
-- The data includes two conflicting rescheduling FAQs; F017 is newer, so rescheduling uses its 12-hour notice and three-per-month limit.
-- FAQ results are relevance ranked and internal entries are coach-only.
-- Progress includes a lowercase `st003` ID and a `17/12/2026` date; IDs are matched case-insensitively, while entries with unparseable dates are omitted from date filtering.
-- Session S057 is duplicated and is returned once. Family session responses intentionally omit `internal_note`; cancelled sessions are excluded.
-- Rescheduling also rejects past times and overlapping sessions. Date ranges are inclusive.
-- Reset uses the original files as immutable baseline; runtime session moves persist in `state/sessions.json` and successful actions append to `actions_log.jsonl`.
+```json
+{
+  "caller_id": "P001",
+  "role": "parent",
+  "args": {
+    "student_id": "ST001"
+  }
+}
+```
 
-## Access control
+Supported roles: `teen`, `parent`, and `coach`.
 
-Access is resolved from the identity's record: teens see only themselves, parents see linked students, and coaches see their listed caseload. Unknown student IDs return `not_found`; known but inaccessible IDs return `forbidden`. No action sends a message. The service never exposes internal notes, contact details, or other students' data.
+**Success response:**
+
+```json
+{
+  "ok": true,
+  "data": {}
+}
+```
+
+**Error response:**
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "forbidden",
+    "message": "You do not have access to this student."
+  }
+}
+```
+
+Supported error codes: `forbidden`, `not_found`, `invalid_request`, and `needs_clarification`.
+
+## Access Control and Data Protection
+
+- Teens can access only their own records.
+- Parents can access only linked students.
+- Coaches can access only students in their assigned caseload.
+- Unknown student IDs return `not_found`; known but inaccessible students return `forbidden`.
+- Internal notes, contact details, and other students' data are not exposed to families.
+- Actions record changes locally; no external messages are sent.
+
+## Implementation Decisions
+
+- **FAQ conflicts:** F017 is newer than the conflicting rescheduling FAQ, so its 12-hour notice and three-reschedules-per-month limits are applied.
+- **FAQ visibility:** Results are relevance-ranked; internal FAQs are visible only to coaches.
+- **Data normalization:** Student IDs are matched case-insensitively. Progress entries with unparseable dates are excluded from date filtering.
+- **Session handling:** Duplicate session S057 is returned once. Cancelled sessions and internal notes are excluded from family responses.
+- **Rescheduling:** Rejects past times, overlapping sessions, invalid time zones, and requests that violate notice or monthly limits. Date ranges are inclusive.
+- **State management:** Original data files act as the reset baseline. Runtime session changes persist in `state/sessions.json`, and successful actions are appended to `actions_log.jsonl`.
+- **Testing:** Uses Node.js built-in `node:test` with functional, authorization, regression, and sample-call coverage.
